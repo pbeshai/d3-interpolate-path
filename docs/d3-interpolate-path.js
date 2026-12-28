@@ -91,243 +91,122 @@ function _extends() {
   return _extends.apply(this, arguments);
 }
 
-function _unsupportedIterableToArray(o, minLen) {
-  if (!o) return;
-  if (typeof o === "string") return _arrayLikeToArray(o, minLen);
-  var n = Object.prototype.toString.call(o).slice(8, -1);
-  if (n === "Object" && o.constructor) n = o.constructor.name;
-  if (n === "Map" || n === "Set") return Array.from(o);
-  if (n === "Arguments" || /^(?:Ui|I)nt(?:8|16|32)(?:Clamped)?Array$/.test(n)) return _arrayLikeToArray(o, minLen);
-}
+function interpolate(a, b, t) {
+  return {
+    x: (1 - t) * a.x + t * b.x,
+    y: (1 - t) * a.y + t * b.y
+  };
+} // Rebuild even unsplit commands to preserve their key order, omit extra
+// properties and keep the result independent of the original endpoint.
 
-function _arrayLikeToArray(arr, len) {
-  if (len == null || len > arr.length) len = arr.length;
 
-  for (var i = 0, arr2 = new Array(len); i < len; i++) arr2[i] = arr[i];
-
-  return arr2;
-}
-
-function _createForOfIteratorHelper(o, allowArrayLike) {
-  var it = typeof Symbol !== "undefined" && o[Symbol.iterator] || o["@@iterator"];
-
-  if (!it) {
-    if (Array.isArray(o) || (it = _unsupportedIterableToArray(o)) || allowArrayLike && o && typeof o.length === "number") {
-      if (it) o = it;
-      var i = 0;
-
-      var F = function () {};
-
-      return {
-        s: F,
-        n: function () {
-          if (i >= o.length) return {
-            done: true
-          };
-          return {
-            done: false,
-            value: o[i++]
-          };
-        },
-        e: function (e) {
-          throw e;
-        },
-        f: F
-      };
-    }
-
-    throw new TypeError("Invalid attempt to iterate non-iterable instance.\nIn order to be iterable, non-array objects must have a [Symbol.iterator]() method.");
+function toCommand(end, first, second) {
+  if (second) {
+    return {
+      x2: second.x,
+      y2: second.y,
+      x1: first.x,
+      y1: first.y,
+      x: end.x,
+      y: end.y,
+      type: 'C'
+    };
   }
 
-  var normalCompletion = true,
-      didErr = false,
-      err;
+  if (first) {
+    return {
+      x1: first.x,
+      y1: first.y,
+      x: end.x,
+      y: end.y,
+      type: 'Q'
+    };
+  }
+
   return {
-    s: function () {
-      it = it.call(o);
-    },
-    n: function () {
-      var step = it.next();
-      normalCompletion = step.done;
-      return step;
-    },
-    e: function (e) {
-      didErr = true;
-      err = e;
-    },
-    f: function () {
-      try {
-        if (!normalCompletion && it.return != null) it.return();
-      } finally {
-        if (didErr) throw err;
-      }
-    }
+    x: end.x,
+    y: end.y,
+    type: 'L'
   };
 }
-
 /**
- * de Casteljau's algorithm for drawing and splitting bezier curves.
- * Inspired by https://pomax.github.io/bezierinfo/
+ * Append equal parameter intervals of a line, quadratic or cubic Bézier.
+ * https://pomax.github.io/bezierinfo/
+ * Use de Casteljau's algorithm, emitting the left curve at each split and
+ * carrying only the right curve forward to the next iteration.
  *
- * @param {Number[][]} points Array of [x,y] points: [start, control1, control2, ..., end]
- *   The original segment to split.
- * @param {Number} t Where to split the curve (value between [0, 1])
- * @return {Object} An object { left, right } where left is the segment from 0..t and
- *   right is the segment from t..1.
+ * For a cubic A-B-C-D, AB is the point at t between A and B, ABC is the
+ * point at t between AB and BC, and so on. The two pieces share ABCD.
+ *   left  = A, AB, ABC, ABCD
+ *   right = ABCD, BCD, CD, D
  */
-function decasteljau(points, t) {
-  var left = [];
-  var right = [];
 
-  function decasteljauRecurse(points, t) {
-    if (points.length === 1) {
-      left.push(points[0]);
-      right.push(points[0]);
+
+function splitCurve(start, end, count, extended) {
+  var a = {
+    x: start.x,
+    y: start.y
+  }; // The available control points determine the degree of the curve.
+
+  var first = end.x1 != null ? {
+    x: end.x1,
+    y: end.y1
+  } : null;
+  var second = end.x2 != null ? {
+    x: end.x2,
+    y: end.y2
+  } : null;
+  var b = first || second;
+  var c = first && second;
+  var d = {
+    x: end.x,
+    y: end.y
+  };
+  var step = 1 / count;
+
+  for (var i = 0; i < count - 1; ++i) {
+    // Split one step relative to the remaining curve. For three pieces
+    // this takes 1/3 of the original, then about 1/2 of the remainder.
+    var t = step / (1 - step * i);
+
+    if (c) {
+      var ab = interpolate(a, b, t);
+      var bc = interpolate(b, c, t);
+      var cd = interpolate(c, d, t);
+      var abc = interpolate(ab, bc, t);
+      var bcd = interpolate(bc, cd, t);
+      a = interpolate(abc, bcd, t);
+      extended.push(toCommand(a, ab, abc));
+      b = bcd;
+      c = cd;
+    } else if (b) {
+      var _ab = interpolate(a, b, t);
+
+      b = interpolate(b, d, t);
+      a = interpolate(_ab, b, t);
+      extended.push(toCommand(a, _ab));
     } else {
-      var newPoints = Array(points.length - 1);
-
-      for (var i = 0; i < newPoints.length; i++) {
-        if (i === 0) {
-          left.push(points[0]);
-        }
-
-        if (i === newPoints.length - 1) {
-          right.push(points[i + 1]);
-        }
-
-        newPoints[i] = [(1 - t) * points[i][0] + t * points[i + 1][0], (1 - t) * points[i][1] + t * points[i + 1][1]];
-      }
-
-      decasteljauRecurse(newPoints, t);
+      a = interpolate(a, d, t);
+      extended.push(toCommand(a));
     }
   }
 
-  if (points.length) {
-    decasteljauRecurse(points, t);
-  }
-
-  return {
-    left: left,
-    right: right.reverse()
-  };
-}
-/**
- * Convert segments represented as points back into a command object
- *
- * @param {Number[][]} points Array of [x,y] points: [start, control1, control2, ..., end]
- *   Represents a segment
- * @return {Object} A command object representing the segment.
- */
-
-
-function pointsToCommand(points) {
-  var command = {};
-
-  if (points.length === 4) {
-    command.x2 = points[2][0];
-    command.y2 = points[2][1];
-  }
-
-  if (points.length >= 3) {
-    command.x1 = points[1][0];
-    command.y1 = points[1][1];
-  }
-
-  command.x = points[points.length - 1][0];
-  command.y = points[points.length - 1][1];
-
-  if (points.length === 4) {
-    // start, control1, control2, end
-    command.type = 'C';
-  } else if (points.length === 3) {
-    // start, control, end
-    command.type = 'Q';
-  } else {
-    // start, end
-    command.type = 'L';
-  }
-
-  return command;
-}
-/**
- * Runs de Casteljau's algorithm enough times to produce the desired number of segments.
- *
- * @param {Number[][]} points Array of [x,y] points for de Casteljau (the initial segment to split)
- * @param {Number} segmentCount Number of segments to split the original into
- * @return {Number[][][]} Array of segments
- */
-
-
-function splitCurveAsPoints(points, segmentCount) {
-  segmentCount = segmentCount || 2;
-  var segments = [];
-  var remainingCurve = points;
-  var tIncrement = 1 / segmentCount; // x-----x-----x-----x
-  // t=  0.33   0.66   1
-  // x-----o-----------x
-  // r=  0.33
-  //       x-----o-----x
-  // r=         0.5  (0.33 / (1 - 0.33))  === tIncrement / (1 - (tIncrement * (i - 1))
-  // x-----x-----x-----x----x
-  // t=  0.25   0.5   0.75  1
-  // x-----o----------------x
-  // r=  0.25
-  //       x-----o----------x
-  // r=         0.33  (0.25 / (1 - 0.25))
-  //             x-----o----x
-  // r=         0.5  (0.25 / (1 - 0.5))
-
-  for (var i = 0; i < segmentCount - 1; i++) {
-    var tRelative = tIncrement / (1 - tIncrement * i);
-    var split = decasteljau(remainingCurve, tRelative);
-    segments.push(split.left);
-    remainingCurve = split.right;
-  } // last segment is just to the end from the last point
-
-
-  segments.push(remainingCurve);
-  return segments;
-}
-/**
- * Convert command objects to arrays of points, run de Casteljau's algorithm on it
- * to split into to the desired number of segments.
- *
- * @param {Object} commandStart The start command object
- * @param {Object} commandEnd The end command object
- * @param {Number} segmentCount The number of segments to create
- * @return {Object[]} An array of commands representing the segments in sequence
- */
-
-
-function splitCurve(commandStart, commandEnd, segmentCount) {
-  var points = [[commandStart.x, commandStart.y]];
-
-  if (commandEnd.x1 != null) {
-    points.push([commandEnd.x1, commandEnd.y1]);
-  }
-
-  if (commandEnd.x2 != null) {
-    points.push([commandEnd.x2, commandEnd.y2]);
-  }
-
-  points.push([commandEnd.x, commandEnd.y]);
-  return splitCurveAsPoints(points, segmentCount).map(pointsToCommand);
+  extended.push(toCommand(d, b, c));
 }
 
-var commandTokenRegex = /[MLCSTQAHVZmlcstqahv]|-?[\d.e+-]+/g;
-/**
- * List of params for each command type in a path `d` attribute
- */
+var commandTokenRegex = /[MLCSTQAHVZmlcstqahv]|-?[\d.e+-]+/g; // Argument order for each command in a path. Sharing the same list lets us
+// recognize commands with the same fields (including relative commands).
 
+var xy = ['x', 'y'];
 var typeMap = {
-  M: ['x', 'y'],
-  L: ['x', 'y'],
+  M: xy,
+  L: xy,
   H: ['x'],
   V: ['y'],
   C: ['x1', 'y1', 'x2', 'y2', 'x', 'y'],
   S: ['x2', 'y2', 'x', 'y'],
   Q: ['x1', 'y1', 'x', 'y'],
-  T: ['x', 'y'],
+  T: xy,
   A: ['rx', 'ry', 'xAxisRotation', 'largeArcFlag', 'sweepFlag', 'x', 'y'],
   Z: []
 }; // Add lower case entries too matching uppercase (e.g. 'm' == 'M')
@@ -335,28 +214,25 @@ var typeMap = {
 Object.keys(typeMap).forEach(function (key) {
   typeMap[key.toLowerCase()] = typeMap[key];
 });
-
-function arrayOfLength(length, value) {
-  var array = Array(length);
-
-  for (var i = 0; i < length; i++) {
-    array[i] = value;
-  }
-
-  return array;
-}
 /**
  * Converts a command object to a string to be used in a `d` attribute
  * @param {Object} command A command object
  * @return {String} The string for the `d` attribute
  */
 
-
 function commandToString(command) {
   return "".concat(command.type).concat(typeMap[command.type].map(function (p) {
     return command[p];
   }).join(','));
 }
+
+var conversionMap = {
+  x1: 'x',
+  y1: 'y',
+  x2: 'x',
+  y2: 'y'
+};
+var readFromBKeys = ['xAxisRotation', 'largeArcFlag', 'sweepFlag'];
 /**
  * Converts command A to have the same type as command B.
  *
@@ -378,16 +254,8 @@ function commandToString(command) {
  * @return {Object} aCommand converted to type of bCommand
  */
 
-
 function convertToSameType(aCommand, bCommand) {
-  var conversionMap = {
-    x1: 'x',
-    y1: 'y',
-    x2: 'x',
-    y2: 'y'
-  };
-  var readFromBKeys = ['xAxisRotation', 'largeArcFlag', 'sweepFlag']; // convert (but ignore M types)
-
+  // convert (but ignore M types)
   if (aCommand.type !== bCommand.type && bCommand.type.toUpperCase() !== 'M') {
     var aConverted = {};
     Object.keys(bCommand).forEach(function (bKey) {
@@ -400,7 +268,7 @@ function convertToSameType(aCommand, bCommand) {
           aValue = bValue;
         } else {
           // if it wasn't in the A command, see if an equivalent was
-          if (aValue === undefined && conversionMap[bKey]) {
+          if (conversionMap[bKey]) {
             aValue = aCommand[conversionMap[bKey]];
           } // if it doesn't have a converted value, use 0
 
@@ -419,41 +287,19 @@ function convertToSameType(aCommand, bCommand) {
   }
 
   return aCommand;
-}
-/**
- * Interpolate between command objects commandStart and commandEnd segmentCount times.
- * If the types are L, Q, or C then the curves are split as per de Casteljau's algorithm.
- * Otherwise we just copy commandStart segmentCount - 1 times, finally ending with commandEnd.
- *
- * @param {Object} commandStart Command object at the beginning of the segment
- * @param {Object} commandEnd Command object at the end of the segment
- * @param {Number} segmentCount The number of segments to split this into. If only 1
- *   Then [commandEnd] is returned.
- * @return {Object[]} Array of ~segmentCount command objects between commandStart and
- *   commandEnd. (Can be segmentCount+1 objects if commandStart is type M).
- */
+} // Repeated points share a single copy, as in the original extension algorithm.
 
 
-function splitSegment(commandStart, commandEnd, segmentCount) {
-  var segments = []; // line, quadratic bezier, or cubic bezier
+function appendCopies(extended, command, count) {
+  var copy = _extends({}, command);
 
-  if (commandEnd.type === 'L' || commandEnd.type === 'Q' || commandEnd.type === 'C') {
-    segments = segments.concat(splitCurve(commandStart, commandEnd, segmentCount)); // general case - just copy the same point
-  } else {
-    var copyCommand = _extends({}, commandStart); // convert M to L
-
-
-    if (copyCommand.type === 'M') {
-      copyCommand.type = 'L';
-    }
-
-    segments = segments.concat(arrayOfLength(segmentCount - 1).map(function () {
-      return copyCommand;
-    }));
-    segments.push(commandEnd);
+  if (copy.type === 'M') {
+    copy.type = 'L';
   }
 
-  return segments;
+  for (var i = 0; i < count; ++i) {
+    extended.push(copy);
+  }
 }
 /**
  * Extends an array of commandsToExtend to the length of the referenceCommands by
@@ -469,75 +315,50 @@ function splitSegment(commandStart, commandEnd, segmentCount) {
 
 
 function extend(commandsToExtend, referenceCommands, excludeSegment) {
-  // compute insertion points:
-  // number of segments in the path to extend
-  var numSegmentsToExtend = commandsToExtend.length - 1; // number of segments in the reference path.
+  var numSegments = commandsToExtend.length - 1;
+  var numReferenceSegments = referenceCommands.length - 1;
+  var segmentRatio = numSegments / numReferenceSegments; // Count how many pieces each original segment should contribute. The
+  // extra slot at the end represents copies of the last point.
 
-  var numReferenceSegments = referenceCommands.length - 1; // this value is always between [0, 1].
+  var counts = [];
 
-  var segmentRatio = numSegmentsToExtend / numReferenceSegments; // create a map, mapping segments in referenceCommands to how many points
-  // should be added in that segment (should always be >= 1 since we need each
-  // point itself).
-  // 0 = segment 0-1, 1 = segment 1-2, n-1 = last vertex
+  for (var i = 0; i < numReferenceSegments; ++i) {
+    var position = segmentRatio * i;
+    var index = Math.floor(position); // Always call the predicate, even on the first visit to a segment.
+    // Keep at least one piece of each segment. Redirect extra pieces of an
+    // excluded segment to a neighbour (only one hop, even if also excluded).
 
-  var countPointsPerSegment = arrayOfLength(numReferenceSegments).reduce(function (accum, d, i) {
-    var insertIndex = Math.floor(segmentRatio * i); // handle excluding segments
-
-    if (excludeSegment && insertIndex < commandsToExtend.length - 1 && excludeSegment(commandsToExtend[insertIndex], commandsToExtend[insertIndex + 1])) {
-      // set the insertIndex to the segment that this point should be added to:
-      // round the insertIndex essentially so we split half and half on
-      // neighbouring segments. hence the segmentRatio * i < 0.5
-      var addToPriorSegment = segmentRatio * i % 1 < 0.5; // only skip segment if we already have 1 point in it (can't entirely remove a segment)
-
-      if (accum[insertIndex]) {
-        // TODO - Note this is a naive algorithm that should work for most d3-area use cases
-        // but if two adjacent segments are supposed to be skipped, this will not perform as
-        // expected. Could be updated to search for nearest segment to place the point in, but
-        // will only do that if necessary.
-        // add to the prior segment
-        if (addToPriorSegment) {
-          if (insertIndex > 0) {
-            insertIndex -= 1; // not possible to add to previous so adding to next
-          } else if (insertIndex < commandsToExtend.length - 1) {
-            insertIndex += 1;
-          } // add to next segment
-
-        } else if (insertIndex < commandsToExtend.length - 1) {
-          insertIndex += 1; // not possible to add to next so adding to previous
-        } else if (insertIndex > 0) {
-          insertIndex -= 1;
-        }
-      }
+    if (excludeSegment && index < numSegments && excludeSegment(commandsToExtend[index], commandsToExtend[index + 1]) && counts[index]) {
+      index += index > 0 && position % 1 < 0.5 ? -1 : 1;
     }
 
-    accum[insertIndex] = (accum[insertIndex] || 0) + 1;
-    return accum;
-  }, []); // extend each segment to have the correct number of points for a smooth interpolation
-
-  var extended = countPointsPerSegment.reduce(function (extended, segmentCount, i) {
-    // if last command, just add `segmentCount` number of times
-    if (i === commandsToExtend.length - 1) {
-      var lastCommandCopies = arrayOfLength(segmentCount, _extends({}, commandsToExtend[commandsToExtend.length - 1])); // convert M to L
-
-      if (lastCommandCopies[0].type === 'M') {
-        lastCommandCopies.forEach(function (d) {
-          d.type = 'L';
-        });
-      }
-
-      return extended.concat(lastCommandCopies);
-    } // otherwise, split the segment segmentCount times.
+    counts[index] = (counts[index] || 0) + 1;
+  } // Append directly. Concatenating each segment copies the entire prefix
+  // on every iteration, which is quadratic for long paths.
 
 
-    return extended.concat(splitSegment(commandsToExtend[i], commandsToExtend[i + 1], segmentCount));
-  }, []); // add in the very first point since splitSegment only adds in the ones after it
+  var extended = [commandsToExtend[0]];
 
-  extended.unshift(commandsToExtend[0]);
+  for (var _i = 0; _i < counts.length; ++_i) {
+    var start = commandsToExtend[_i];
+    var end = commandsToExtend[_i + 1];
+    var count = counts[_i];
+
+    if (_i === numSegments) {
+      appendCopies(extended, start, count);
+    } else if (end.type === 'L' || end.type === 'Q' || end.type === 'C') {
+      splitCurve(start, end, count, extended);
+    } else {
+      appendCopies(extended, start, count - 1);
+      extended.push(end);
+    }
+  }
+
   return extended;
 }
 /**
  * Takes a path `d` string and converts it into an array of command
- * objects. Drops the `Z` character.
+ * objects, including uppercase `Z` commands.
  *
  * @param {String|null} d A path `d` string
  */
@@ -547,37 +368,98 @@ function pathCommandsFromString(d) {
   // split into valid tokens
   var tokens = (d || '').match(commandTokenRegex) || [];
   var commands = [];
-  var commandArgs;
-  var command; // iterate over each token, checking if we are at a new command
-  // by presence in the typeMap
 
   for (var i = 0; i < tokens.length; ++i) {
-    commandArgs = typeMap[tokens[i]]; // new command found:
+    var type = tokens[i];
+    var args = typeMap[type];
+    if (!args) continue; // Build the most common shapes directly (M/L/T and C, in either case).
 
-    if (commandArgs) {
-      command = {
-        type: tokens[i]
-      }; // add each of the expected args for this command:
+    if (args === xy) {
+      commands.push({
+        type: type,
+        x: +tokens[i + 1],
+        y: +tokens[i + 2]
+      });
+    } else if (args === typeMap.C) {
+      commands.push({
+        type: type,
+        x1: +tokens[i + 1],
+        y1: +tokens[i + 2],
+        x2: +tokens[i + 3],
+        y2: +tokens[i + 4],
+        x: +tokens[i + 5],
+        y: +tokens[i + 6]
+      });
+    } else {
+      var command = {
+        type: type
+      };
 
-      for (var a = 0; a < commandArgs.length; ++a) {
-        command[commandArgs[a]] = +tokens[i + a + 1];
-      } // need to increment our token index appropriately since
-      // we consumed token args
+      for (var j = 0; j < args.length; ++j) {
+        command[args[j]] = +tokens[i + j + 1];
+      }
 
-
-      i += commandArgs.length;
       commands.push(command);
     }
+
+    i += args.length;
   }
 
   return commands;
+} // Align the paths once, before interpolating any frames. The arrays are
+// private copies. Individual commands can still be shared with the caller.
+
+function prepareCommands(aCommands, bCommands, excludeSegment) {
+  // Close the intermediate path if every nonempty input ends in Z.
+  var addZ = (aCommands.length === 0 || aCommands[aCommands.length - 1].type === 'Z') && (bCommands.length === 0 || bCommands[bCommands.length - 1].type === 'Z'); // Keep the closing command out of the segment counts.
+
+  if (aCommands.length > 0 && aCommands[aCommands.length - 1].type === 'Z') {
+    aCommands.pop();
+  }
+
+  if (bCommands.length > 0 && bCommands[bCommands.length - 1].type === 'Z') {
+    bCommands.pop();
+  } // Grow from or retract to the first point when one input is empty.
+
+
+  if (!aCommands.length) {
+    aCommands.push(bCommands[0]);
+  } else if (!bCommands.length) {
+    bCommands.push(aCommands[0]);
+  }
+
+  if (bCommands.length > aCommands.length) {
+    aCommands = extend(aCommands, bCommands, excludeSegment);
+  } else if (bCommands.length < aCommands.length) {
+    bCommands = extend(bCommands, aCommands, excludeSegment);
+  } // Match command types after splitting so the original control points
+  // determine the shape of each subdivided curve.
+
+
+  aCommands = aCommands.map(function (aCommand, i) {
+    return convertToSameType(aCommand, bCommands[i]);
+  });
+  if (addZ) aCommands.push({
+    type: 'Z'
+  });
+  return {
+    aCommands: aCommands,
+    bCommands: bCommands
+  };
+}
+
+function getOptions(options) {
+  return _typeof(options) === 'object' ? options : {
+    excludeSegment: options,
+    snapEndsToInput: true
+  };
 }
 /**
  * Interpolate from A to B by extending A and B during interpolation to have
  * the same number of points. This allows for a smooth transition when they
  * have a different number of points.
  *
- * Ignores the `Z` command in paths unless both A and B end with it.
+ * Closes intermediate paths when every nonempty input ends in `Z`.
  *
  * This function works directly with arrays of command objects instead of with
  * path `d` strings (see interpolatePath for working with `d` strings).
@@ -592,115 +474,110 @@ function pathCommandsFromString(d) {
  * @returns {Function} Interpolation function that maps t ([0, 1]) to an array of path commands.
  */
 
+
 function interpolatePathCommands(aCommandsInput, bCommandsInput, interpolateOptions) {
   // make a copy so we don't mess with the input arrays
-  var aCommands = aCommandsInput == null ? [] : aCommandsInput.slice();
-  var bCommands = bCommandsInput == null ? [] : bCommandsInput.slice();
+  var start = aCommandsInput == null ? [] : aCommandsInput.slice();
+  var end = bCommandsInput == null ? [] : bCommandsInput.slice();
 
-  var _ref = _typeof(interpolateOptions) === 'object' ? interpolateOptions : {
-    excludeSegment: interpolateOptions,
-    snapEndsToInput: true
-  },
-      excludeSegment = _ref.excludeSegment,
-      snapEndsToInput = _ref.snapEndsToInput; // both input sets are empty, so we don't interpolate
+  var _getOptions = getOptions(interpolateOptions),
+      excludeSegment = _getOptions.excludeSegment,
+      snapEndsToInput = _getOptions.snapEndsToInput; // both input sets are empty, so we don't interpolate
 
 
-  if (!aCommands.length && !bCommands.length) {
+  if (!start.length && !end.length) {
     return function nullInterpolator() {
       return [];
     };
-  } // do we add Z during interpolation? yes if both have it. (we'd expect both to have it or not)
-
-
-  var addZ = (aCommands.length === 0 || aCommands[aCommands.length - 1].type === 'Z') && (bCommands.length === 0 || bCommands[bCommands.length - 1].type === 'Z'); // we temporarily remove Z
-
-  if (aCommands.length > 0 && aCommands[aCommands.length - 1].type === 'Z') {
-    aCommands.pop();
   }
 
-  if (bCommands.length > 0 && bCommands[bCommands.length - 1].type === 'Z') {
-    bCommands.pop();
-  } // if A is empty, treat it as if it used to contain just the first point
-  // of B. This makes it so the line extends out of from that first point.
+  var _prepareCommands = prepareCommands(start, end, excludeSegment),
+      aCommands = _prepareCommands.aCommands,
+      bCommands = _prepareCommands.bCommands; // Reuse the frame objects, leaving the starting commands intact for t = 0.
 
 
-  if (!aCommands.length) {
-    aCommands.push(bCommands[0]); // otherwise if B is empty, treat it as if it contains the first point
-    // of A. This makes it so the line retracts into the first point.
-  } else if (!bCommands.length) {
-    bCommands.push(aCommands[0]);
-  } // extend to match equal size
-
-
-  var numPointsToExtend = Math.abs(bCommands.length - aCommands.length);
-
-  if (numPointsToExtend !== 0) {
-    // B has more points than A, so add points to A before interpolating
-    if (bCommands.length > aCommands.length) {
-      aCommands = extend(aCommands, bCommands, excludeSegment); // else if A has more points than B, add more points to B
-    } else if (bCommands.length < aCommands.length) {
-      bCommands = extend(bCommands, aCommands, excludeSegment);
-    }
-  } // commands have same length now.
-  // convert commands in A to the same type as those in B
-
-
-  aCommands = aCommands.map(function (aCommand, i) {
-    return convertToSameType(aCommand, bCommands[i]);
-  }); // create mutable interpolated command objects
-
-  var interpolatedCommands = aCommands.map(function (aCommand) {
-    return _objectSpread2({}, aCommand);
+  var interpolatedCommands = aCommands.map(function (command) {
+    return _objectSpread2({}, command);
   });
-
-  if (addZ) {
-    interpolatedCommands.push({
-      type: 'Z'
-    });
-    aCommands.push({
-      type: 'Z'
-    }); // required for when returning at t == 0
-  }
-
   return function pathCommandInterpolator(t) {
     // at 1 return the final value without the extensions used during interpolation
     if (t === 1 && snapEndsToInput) {
       return bCommandsInput == null ? [] : bCommandsInput;
-    } // work with aCommands directly since interpolatedCommands are mutated
-
+    }
 
     if (t === 0) {
       return aCommands;
-    } // interpolate the commands using the mutable interpolated command objs
-
+    }
 
     for (var i = 0; i < interpolatedCommands.length; ++i) {
-      // if (interpolatedCommands[i].type === 'Z') continue;
-      var aCommand = aCommands[i];
-      var bCommand = bCommands[i];
-      var interpolatedCommand = interpolatedCommands[i];
+      var a = aCommands[i];
+      var b = bCommands[i];
+      var out = interpolatedCommands[i];
+      var args = typeMap[out.type]; // Read and write named coordinates directly for lines and curves.
 
-      var _iterator = _createForOfIteratorHelper(typeMap[interpolatedCommand.type]),
-          _step;
+      if (args === xy || args === typeMap.C || args === typeMap.Q || args === typeMap.S) {
+        if (args === typeMap.C || args === typeMap.Q) {
+          out.x1 = (1 - t) * a.x1 + t * b.x1;
+          out.y1 = (1 - t) * a.y1 + t * b.y1;
+        }
 
-      try {
-        for (_iterator.s(); !(_step = _iterator.n()).done;) {
-          var arg = _step.value;
-          interpolatedCommand[arg] = (1 - t) * aCommand[arg] + t * bCommand[arg]; // do not use floats for flags (#27), round to integer
+        if (args === typeMap.C || args === typeMap.S) {
+          out.x2 = (1 - t) * a.x2 + t * b.x2;
+          out.y2 = (1 - t) * a.y2 + t * b.y2;
+        }
+
+        out.x = (1 - t) * a.x + t * b.x;
+        out.y = (1 - t) * a.y + t * b.y;
+      } else {
+        for (var j = 0; j < args.length; ++j) {
+          var arg = args[j];
+          out[arg] = (1 - t) * a[arg] + t * b[arg]; // Arc flags must be integers (#27).
 
           if (arg === 'largeArcFlag' || arg === 'sweepFlag') {
-            interpolatedCommand[arg] = Math.round(interpolatedCommand[arg]);
+            out[arg] = Math.round(out[arg]);
           }
         }
-      } catch (err) {
-        _iterator.e(err);
-      } finally {
-        _iterator.f();
       }
     }
 
     return interpolatedCommands;
   };
+} // At t = 0 the starting value is used verbatim, even if b is non-finite.
+// Keep the arithmetic order for all other t, including unsnapped t = 1.
+
+function interpolateNumber(a, b, t) {
+  return t === 0 ? a : (1 - t) * a + t * b;
+} // Emit the path in a single pass without allocating intermediate command
+// objects or building an array of strings for each command.
+
+
+function interpolateString(aCommands, bCommands, t) {
+  var path = '';
+
+  for (var i = 0; i < aCommands.length; i++) {
+    var a = aCommands[i];
+    var b = bCommands[i];
+    var args = typeMap[a.type];
+    path += a.type; // Lines, moves and cubic curves dominate D3 paths. Read these
+    // coordinates directly to avoid looking up each field by name.
+
+    if (args === xy || args === typeMap.C) {
+      if (args === typeMap.C) {
+        path += interpolateNumber(a.x1, b.x1, t) + ',' + interpolateNumber(a.y1, b.y1, t) + ',' + interpolateNumber(a.x2, b.x2, t) + ',' + interpolateNumber(a.y2, b.y2, t) + ',';
+      }
+
+      path += interpolateNumber(a.x, b.x, t) + ',' + interpolateNumber(a.y, b.y, t);
+    } else {
+      for (var j = 0; j < args.length; j++) {
+        var arg = args[j];
+        var value = interpolateNumber(a[arg], b[arg], t);
+        if (j) path += ',';
+        path += t !== 0 && (arg === 'largeArcFlag' || arg === 'sweepFlag') ? Math.round(value) : value;
+      }
+    }
+  }
+
+  return path;
 }
 /** @typedef InterpolateOptions  */
 
@@ -709,7 +586,7 @@ function interpolatePathCommands(aCommandsInput, bCommandsInput, interpolateOpti
  * the same number of points. This allows for a smooth transition when they
  * have a different number of points.
  *
- * Ignores the `Z` character in paths unless both A and B end with it.
+ * Closes intermediate paths when every nonempty input ends in `Z`.
  *
  * @param {String} a The `d` attribute for a path
  * @param {String} b The `d` attribute for a path
@@ -724,52 +601,52 @@ function interpolatePathCommands(aCommandsInput, bCommandsInput, interpolateOpti
  * @returns {Function} Interpolation function that maps t ([0, 1]) to a path `d` string.
  */
 
+
 function interpolatePath(a, b, interpolateOptions) {
   var aCommands = pathCommandsFromString(a);
   var bCommands = pathCommandsFromString(b);
 
-  var _ref2 = _typeof(interpolateOptions) === 'object' ? interpolateOptions : {
-    excludeSegment: interpolateOptions,
-    snapEndsToInput: true
-  },
-      excludeSegment = _ref2.excludeSegment,
-      snapEndsToInput = _ref2.snapEndsToInput;
+  var _getOptions2 = getOptions(interpolateOptions),
+      excludeSegment = _getOptions2.excludeSegment,
+      snapEndsToInput = _getOptions2.snapEndsToInput;
 
   if (!aCommands.length && !bCommands.length) {
     return function nullInterpolator() {
       return '';
     };
+  } // A callback can retain and modify command objects, so keep using
+  // the command interpolator in that case.
+
+
+  var commandInterpolator;
+  var prepared;
+
+  if (excludeSegment) {
+    commandInterpolator = interpolatePathCommands(aCommands, bCommands, {
+      excludeSegment: excludeSegment,
+      snapEndsToInput: snapEndsToInput
+    });
+  } else {
+    prepared = prepareCommands(aCommands, bCommands);
   }
 
-  var commandInterpolator = interpolatePathCommands(aCommands, bCommands, {
-    excludeSegment: excludeSegment,
-    snapEndsToInput: snapEndsToInput
-  });
   return function pathStringInterpolator(t) {
-    // at 1 return the final value without the extensions used during interpolation
     if (t === 1 && snapEndsToInput) {
       return b == null ? '' : b;
     }
 
-    var interpolatedCommands = commandInterpolator(t); // convert to a string (fastest concat: https://jsperf.com/join-concat/150)
+    if (commandInterpolator) {
+      var commands = commandInterpolator(t);
+      var path = '';
 
-    var interpolatedString = '';
-
-    var _iterator2 = _createForOfIteratorHelper(interpolatedCommands),
-        _step2;
-
-    try {
-      for (_iterator2.s(); !(_step2 = _iterator2.n()).done;) {
-        var interpolatedCommand = _step2.value;
-        interpolatedString += commandToString(interpolatedCommand);
+      for (var i = 0; i < commands.length; i++) {
+        path += commandToString(commands[i]);
       }
-    } catch (err) {
-      _iterator2.e(err);
-    } finally {
-      _iterator2.f();
+
+      return path;
     }
 
-    return interpolatedString;
+    return interpolateString(prepared.aCommands, prepared.bCommands, t);
   };
 }
 
