@@ -45,3 +45,9 @@ The existing speed-check fixture in `test/interpolatePath-test.js` contains two 
 ## Compatibility checks
 
 The test suite includes exact multi-split values, exclusions, mutable command references, mixed curves, arc rounding and endpoint behavior. During development the old and new bundles also ran side by side on 51,110 deterministic input pairs. The comparison checked exact strings and numbers, property order, shared references, mutations and callback arguments. All 27 demo examples plus five extra cases were rendered with librsvg 2.61.3 at 21 positions in both directions. All 1,344 pairs of frames matched.
+
+### Run the comparison in a browser
+
+From a checkout containing commit `293005e`, run `npm test` followed by `node test/browser.js`. Open `build/browser.html` in the browser you want to check. The page runs locally and reports the results in the document and in `window.result`.
+
+The page loads the original UMD bundle alongside the new UMD, minified UMD and ES module builds. It compares the parser, command arrays, exact path strings and SVG geometry for the 27 demo examples plus five browser fixtures in both directions. For eight of these cases it also renders both outputs to a canvas and compares every RGBA byte. Each comparison uses the same browser for both builds so differences in antialiasing between engines do not affect the result.
