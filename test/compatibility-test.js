@@ -138,3 +138,14 @@ tape(
     t.end();
   }
 );
+
+tape('invalid command names throw only on computed frames', (t) => {
+  for (const type of ['constructor', 'toString', '__proto__', 'X']) {
+    const commands = [{ type }];
+    const interpolate = interpolatePathCommands(commands, commands);
+    t.same(interpolate(0), commands);
+    t.equal(interpolate(1), commands);
+    t.throws(() => interpolate(0.5), TypeError, type);
+  }
+  t.end();
+});

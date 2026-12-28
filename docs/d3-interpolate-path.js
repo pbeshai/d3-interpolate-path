@@ -529,6 +529,12 @@ function interpolatePathCommands(aCommandsInput, bCommandsInput, interpolateOpti
         out.x = (1 - t) * a.x + t * b.x;
         out.y = (1 - t) * a.y + t * b.y;
       } else {
+        // Inherited names such as "constructor" are not argument lists.
+        // Reject them only when computing a frame, as the old iterator did.
+        if (!Array.isArray(args)) {
+          throw new TypeError('Invalid path command type');
+        }
+
         for (var j = 0; j < args.length; ++j) {
           var arg = args[j];
           out[arg] = (1 - t) * a[arg] + t * b[arg]; // Arc flags must be integers (#27).

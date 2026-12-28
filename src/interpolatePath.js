@@ -324,6 +324,11 @@ export function interpolatePathCommands(
         out.x = (1 - t) * a.x + t * b.x;
         out.y = (1 - t) * a.y + t * b.y;
       } else {
+        // Inherited names such as "constructor" are not argument lists.
+        // Reject them only when computing a frame, as the old iterator did.
+        if (!Array.isArray(args)) {
+          throw new TypeError('Invalid path command type');
+        }
         for (let j = 0; j < args.length; ++j) {
           const arg = args[j];
           out[arg] = (1 - t) * a[arg] + t * b[arg];
